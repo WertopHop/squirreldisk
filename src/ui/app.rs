@@ -224,6 +224,7 @@ pub enum Screen {
     Home,
     Session(usize),
     Dupes,
+    AiReview,
 }
 
 pub struct DeleteItem {
@@ -355,6 +356,8 @@ pub struct App {
     pub scans: Arc<Mutex<crate::ipc::Scans>>,
     /// The duplicate finder, once opened.
     pub dupes: Option<super::dupes::DupesUi>,
+    /// AI cleanup advisor state.
+    pub ai: crate::ai::AiState,
 }
 
 const INTER: &[u8] = include_bytes!("../../assets/fonts/Inter-Regular.ttf");
@@ -546,6 +549,7 @@ impl App {
             #[cfg(unix)]
             scans,
             dupes: None,
+            ai: crate::ai::AiState::new(&settings),
             settings,
         }
     }
@@ -568,7 +572,7 @@ impl App {
             let due = |every: u64, d: &DockState| d.last.is_none_or(|l| now.duration_since(l).as_millis() as u64 >= every);
             let focus = match self.screen {
                 Screen::Session(i) => self.sessions.get(i).filter(|s| s.is_scanning()),
-                Screen::Home | Screen::Dupes => None,
+                Screen::Home | Screen::Dupes | Screen::AiReview => None,
             };
             let scanning = focus.or_else(|| self.sessions.iter().find(|s| s.is_scanning()));
             let frame = if let Some(s) = scanning {
@@ -946,6 +950,7 @@ impl eframe::App for App {
         self.marks.clear();
         self.debug_hooks(&ctx);
         self.poll_sessions();
+        self.poll_ai();
         #[cfg(unix)]
         self.publish_scans();
         self.fonts_for_names(&ctx);
@@ -968,6 +973,7 @@ impl eframe::App for App {
         match self.screen {
             Screen::Home => self.home_ui(ui, screen),
             Screen::Dupes => self.dupes_ui(ui, screen),
+            Screen::AiReview => self.ai_review_ui(ui, screen),
             Screen::Session(i) => {
                 if i < self.sessions.len() {
                     self.session_ui(ui, screen, i)
@@ -999,6 +1005,8 @@ impl eframe::App for App {
                 self.modal = None;
             } else if self.drag.is_some() {
                 self.drag = None;
+            } else if self.screen == Screen::AiReview {
+                self.screen = self.ai.return_to.take().unwrap_or(Screen::Home);
             } else if self.screen == Screen::Dupes {
                 self.dupes_escape();
             } else if let Screen::Session(i) = self.screen {
@@ -1026,6 +1034,7 @@ impl eframe::App for App {
                 Screen::Session(i) => self.sessions.get(i).is_some_and(|s| if self.settings.chart_style == "treemap" { !s.treemap.settled } else { !s.anim.settled }),
                 Screen::Home => false,
                 Screen::Dupes => self.dupes.as_ref().is_some_and(|d| d.is_scanning()),
+                Screen::AiReview => self.ai.job.as_ref().is_some_and(|j| j.is_running()),
             };
         if animating || (self.settings.shader_fx && matches!(self.screen, Screen::Session(_))) {
             ctx.request_repaint();

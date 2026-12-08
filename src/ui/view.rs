@@ -574,7 +574,8 @@ impl App {
         let row_h = 30.0;
         let top = inner.top() + 58.0 + note_h;
         let footer_h = if pv.node == t.root && matches!(s.target, Target::Volume(_)) { 64.0 } else { 26.0 };
-        let avail = inner.bottom() - footer_h - top;
+        let ai_h = 78.0;
+        let avail = inner.bottom() - footer_h - ai_h - top;
         let max_rows = ((avail / row_h).floor() as usize).max(1);
         let overflow = kids.len() > max_rows;
         let show = if overflow { max_rows - 1 } else { kids.len() };
@@ -721,6 +722,8 @@ impl App {
                 _ => {}
             }
         }
+        let ai_rect = Rect::from_min_size(Pos2::new(inner.left(), inner.bottom() - footer_h - ai_h), Vec2::new(inner.width(), ai_h - 6.0));
+        self.ai_panel_block(ui, ai_rect, si);
     }
 
     fn collector_ui(&mut self, ui: &mut Ui, rect: Rect, si: usize) {
@@ -891,6 +894,7 @@ impl App {
         }
         if !matches!(kind, Kind::Hidden | Kind::Mount) {
             items.push((tr("Collect for deletion"), Icon::Acorn, 4));
+            items.push((tr("Check with AI"), Icon::Bolt, 5));
         }
         if items.is_empty() {
             self.ctx_menu = None;
@@ -947,6 +951,7 @@ impl App {
                         self.bin_bounce = 1.0;
                     }
                 }
+                5 => self.start_ai_node(ctx, si, node),
                 _ => {}
             }
             return;

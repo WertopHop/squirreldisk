@@ -135,6 +135,11 @@ impl App {
             self.open_dupes();
         }
         y += 76.0;
+        let rect = Rect::from_min_size(Pos2::new(x0, y), Vec2::new(w, 64.0));
+        if tool_card(ui, rect, Id::new("tool-ai"), Icon::Bolt, tr("AI cleanup review"), tr("See what the AI suggests deleting"), self.ai.job.as_ref().map(|j| j.is_running()), &theme) {
+            self.open_ai_review();
+        }
+        y += 76.0;
 
         let p = ui.painter();
         let foot = format!("v{} · {}", env!("CARGO_PKG_VERSION"), tr("drop a folder anywhere to scan it · Esc goes back"));

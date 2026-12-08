@@ -389,6 +389,29 @@ impl App {
                 widgets::stepper(ui, sr, Id::new("rings"), &mut s.rings, 3, 9, &theme);
                 y += 50.0;
 
+                // AI cleanup advisor
+                {
+                    let p = ui.painter();
+                    p.text(Pos2::new(x0, y + 12.0), Align2::LEFT_CENTER, tr("AI cleanup advisor"), bold(13.5), theme.text);
+                    p.text(Pos2::new(x0, y + 30.0), Align2::LEFT_CENTER, tr("OpenRouter or any OpenAI-compatible endpoint"), font(11.5), theme.text_dim);
+                    y += 46.0;
+                    let field = |ui: &mut Ui, y: f32, label: &'static str, value: &mut String, hint: &str, id: &'static str| {
+                        let p = ui.painter();
+                        p.text(Pos2::new(x0, y + 12.0), Align2::LEFT_CENTER, tr(label), bold(12.5), theme.text);
+                        let r = Rect::from_min_size(Pos2::new(x0 + w * 0.42, y), Vec2::new(w * 0.58, 30.0));
+                        widgets::text_input(ui, r, Id::new(id), value, hint, &theme);
+                    };
+                    field(ui, y, "Model", &mut s.ai_model, "openai/gpt-6-luna", "ai-model");
+                    y += 38.0;
+                    field(ui, y, "API key", &mut s.ai_key, "sk-or-…", "ai-key");
+                    y += 38.0;
+                    field(ui, y, "Base URL", &mut s.ai_base_url, "https://openrouter.ai/api/v1", "ai-base");
+                    y += 38.0;
+                    let p = ui.painter();
+                    p.text(Pos2::new(x0, y + 8.0), Align2::LEFT_CENTER, tr("The key is stored in settings.json in plain text."), font(11.0), theme.text_faint);
+                    y += 26.0;
+                }
+
                 // system integration: the folder menu and the terminal command
                 let folder_menu = if cfg!(target_os = "macos") {
                     tr("Adds “Scan with SquirrelDisk” to Quick Actions when you right-click a folder in Finder")

@@ -306,6 +306,8 @@ mod tests {
                 include_str!("ui/cloud.rs"),
                 include_str!("ui/fx.rs"),
                 include_str!("ui/app.rs"),
+                include_str!("ui/ai.rs"),
+                include_str!("ai/scan.rs"),
                 include_str!("i18n.rs"),
             ]
             .join("\n");

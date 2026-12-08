@@ -68,6 +68,14 @@ pub struct Settings {
     pub folder_menu: bool,
     /// The `squirreldisk` command was set up (or tried) at first launch.
     pub cli_offered: bool,
+    /// AI cleanup advisor: OpenAI-compatible endpoint, model and key.
+    pub ai_base_url: String,
+    pub ai_model: String,
+    pub ai_key: String,
+    /// "medium" or "maximum".
+    pub ai_level: String,
+    /// Name patterns the AI taught us to treat as junk.
+    pub ai_learned: Vec<String>,
 }
 
 impl Default for Settings {
@@ -89,6 +97,11 @@ impl Default for Settings {
             skipped_version: None,
             folder_menu: false,
             cli_offered: false,
+            ai_base_url: "https://openrouter.ai/api/v1".into(),
+            ai_model: "openai/gpt-6-luna".into(),
+            ai_key: String::new(),
+            ai_level: "medium".into(),
+            ai_learned: Vec::new(),
         }
     }
 }
