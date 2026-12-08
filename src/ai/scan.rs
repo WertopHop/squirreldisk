@@ -6,7 +6,7 @@ use super::junk;
 use super::review::{Review, ReviewItem};
 use super::schema::AiReply;
 use super::{AiJob, Level};
-use crate::scan::SharedTree;
+use crate::scan::{Progress, SharedTree};
 use crate::settings::Settings;
 use crate::tree::Kind;
 use std::sync::atomic::Ordering;
@@ -16,16 +16,16 @@ const MAX_REQUESTS: usize = 60;
 const MAX_NODES: usize = 600;
 const MAX_DEPTH: usize = 12;
 
-pub fn run_node(job: Arc<AiJob>, tree: SharedTree, session: usize, node: u32, settings: Settings, ctx: eframe::egui::Context) {
-    run(job, tree, session, node, settings, ctx, true);
+pub fn run_node(job: Arc<AiJob>, tree: SharedTree, progress: Arc<Progress>, session: usize, node: u32, settings: Settings, ctx: eframe::egui::Context) {
+    run(job, tree, progress, session, node, settings, ctx, true);
 }
 
-pub fn run_disk(job: Arc<AiJob>, tree: SharedTree, session: usize, settings: Settings, ctx: eframe::egui::Context) {
+pub fn run_disk(job: Arc<AiJob>, tree: SharedTree, progress: Arc<Progress>, session: usize, settings: Settings, ctx: eframe::egui::Context) {
     let root = tree.read().unwrap().root;
-    run(job, tree, session, root, settings, ctx, false);
+    run(job, tree, progress, session, root, settings, ctx, false);
 }
 
-fn run(job: Arc<AiJob>, tree: SharedTree, session: usize, start: u32, settings: Settings, ctx: eframe::egui::Context, node_check: bool) {
+fn run(job: Arc<AiJob>, tree: SharedTree, progress: Arc<Progress>, session: usize, start: u32, settings: Settings, ctx: eframe::egui::Context, node_check: bool) {
     let level = if node_check { Level::Maximum } else { Level::from_str(&settings.ai_level) };
     let client = Client::new(&settings.ai_base_url, &settings.ai_key, &settings.ai_model);
     let mut learned = settings.ai_learned.clone();
@@ -33,6 +33,13 @@ fn run(job: Arc<AiJob>, tree: SharedTree, session: usize, start: u32, settings: 
     let mut requests = 0usize;
     let mut visited = 0usize;
     let mut error: Option<String> = None;
+
+    // A check started while the scan is still running would walk a partial tree
+    // and finish with nothing. Wait for the scan, so the first press always works.
+    if !wait_for_scan(&job, &progress, &ctx) {
+        finish(job, review, learned, visited, requests, Some("cancelled".into()), &ctx);
+        return;
+    }
 
     let (start_kind, root_path) = {
         let t = tree.read().unwrap();
@@ -47,9 +54,9 @@ fn run(job: Arc<AiJob>, tree: SharedTree, session: usize, start: u32, settings: 
             context::node_info(&t, start)
         };
         let user = build_prompt(&info, &[], &RestInfo { count: 0, size: 0, top_ext: Vec::new() }, level);
+        requests += 1;
         match client.ask(&system_prompt(), &user) {
             Ok(reply) => {
-                requests += 1;
                 let mut no_stack = Vec::new();
                 apply_reply(&mut review, std::slice::from_ref(&info), &reply, &mut learned, &mut no_stack, 0, true);
             }
@@ -105,9 +112,9 @@ fn run(job: Arc<AiJob>, tree: SharedTree, session: usize, start: u32, settings: 
 
         if !ask.is_empty() {
             let user = build_prompt(&info, &ask, &rest, level);
+            requests += 1;
             match client.ask(&system_prompt(), &user) {
                 Ok(reply) => {
-                    requests += 1;
                     apply_reply(&mut review, &ask, &reply, &mut learned, &mut stack, depth, false);
                 }
                 Err(e) => {
@@ -120,6 +127,27 @@ fn run(job: Arc<AiJob>, tree: SharedTree, session: usize, start: u32, settings: 
         publish(&job, &review, &learned, visited, requests, &info.path, &ctx);
     }
     finish(job, review, learned, visited, requests, error, &ctx);
+}
+
+/// Blocks until the scan that feeds this tree is done. Returns false if the
+/// user cancelled either the scan or the check.
+fn wait_for_scan(job: &AiJob, progress: &Progress, ctx: &eframe::egui::Context) -> bool {
+    if progress.is_done() {
+        return true;
+    }
+    {
+        let mut st = job.state.lock().unwrap();
+        st.current = crate::i18n::tr("Scanning…").to_string();
+    }
+    ctx.request_repaint();
+    while !progress.is_done() {
+        if job.cancel.load(Ordering::Relaxed) || progress.cancelled() {
+            return false;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        ctx.request_repaint_after(std::time::Duration::from_millis(200));
+    }
+    true
 }
 
 fn push_item(review: &mut Review, c: &NodeInfo, group: &str, reason: &str) {

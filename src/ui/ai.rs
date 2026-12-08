@@ -24,10 +24,11 @@ impl App {
         }
         let Some(s) = self.sessions.get(si) else { return };
         let tree = s.tree.clone();
+        let progress = s.progress.clone();
         if let Some(old) = &self.ai.job {
             old.cancel();
         }
-        self.ai.job = Some(crate::ai::start_node(tree, si, node, &self.settings, ctx.clone()));
+        self.ai.job = Some(crate::ai::start_node(tree, progress, si, node, &self.settings, ctx.clone()));
         self.ai.review = None;
         self.ai.selected.clear();
         self.ai.expanded.clear();
@@ -42,10 +43,11 @@ impl App {
         }
         let Some(s) = self.sessions.get(si) else { return };
         let tree = s.tree.clone();
+        let progress = s.progress.clone();
         if let Some(old) = &self.ai.job {
             old.cancel();
         }
-        self.ai.job = Some(crate::ai::start_disk(tree, si, &self.settings, ctx.clone()));
+        self.ai.job = Some(crate::ai::start_disk(tree, progress, si, &self.settings, ctx.clone()));
         self.ai.review = None;
         self.ai.selected.clear();
         self.ai.expanded.clear();

@@ -1,6 +1,7 @@
 //! Blocking OpenRouter / OpenAI-compatible chat client.
 
 use super::schema::{AiReply, ChatMessage, ChatRequest, ChatResponse, ResponseFormat};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 pub struct Client {
@@ -8,6 +9,9 @@ pub struct Client {
     base: String,
     key: String,
     model: String,
+    /// `SQD_AI_LOG=1` appends every request and reply to `ai.log` in the config folder.
+    log: bool,
+    seq: AtomicUsize,
 }
 
 impl Client {
@@ -18,15 +22,19 @@ impl Client {
             .user_agent(concat!("SquirrelDisk/", env!("CARGO_PKG_VERSION")))
             .build()
             .into();
+        let log = std::env::var_os("SQD_AI_LOG").is_some_and(|v| v != "0");
         Client {
             agent,
             base: base.trim_end_matches('/').to_string(),
             key: key.to_string(),
             model: model.to_string(),
+            log,
+            seq: AtomicUsize::new(0),
         }
     }
 
     pub fn ask(&self, system: &str, user: &str) -> Result<AiReply, String> {
+        let n = self.seq.fetch_add(1, Ordering::Relaxed) + 1;
         let body = ChatRequest {
             model: &self.model,
             messages: vec![ChatMessage { role: "system", content: system }, ChatMessage { role: "user", content: user }],
@@ -34,16 +42,22 @@ impl Client {
             max_tokens: 1500,
             response_format: Some(ResponseFormat { kind: "json_object" }),
         };
-        match self.post(&body) {
-            Ok(text) => super::schema::parse_reply(&text),
+        let (result, raw) = match self.post(&body) {
+            Ok(text) => (super::schema::parse_reply(&text), Some(text)),
             // Some providers reject `response_format`; retry once without it.
             Err(e) if e.contains("response_format") || e.contains("400") => {
                 let body = ChatRequest { response_format: None, ..body };
-                let text = self.post(&body)?;
-                super::schema::parse_reply(&text)
+                match self.post(&body) {
+                    Ok(text) => (super::schema::parse_reply(&text), Some(text)),
+                    Err(e) => (Err(e), None),
+                }
             }
-            Err(e) => Err(e),
+            Err(e) => (Err(e), None),
+        };
+        if self.log {
+            self.write_log(n, system, user, raw.as_deref(), &result);
         }
+        result
     }
 
     fn post(&self, body: &ChatRequest<'_>) -> Result<String, String> {
@@ -65,5 +79,24 @@ impl Client {
             .next()
             .and_then(|c| c.message.content)
             .ok_or_else(|| "the model returned an empty reply".to_string())
+    }
+
+    fn write_log(&self, n: usize, system: &str, user: &str, raw: Option<&str>, result: &Result<AiReply, String>) {
+        let Some(dir) = crate::settings::config_dir() else { return };
+        let _ = std::fs::create_dir_all(&dir);
+        let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(dir.join("ai.log")) else { return };
+        use std::io::Write;
+        let _ = writeln!(f, "\n===== request #{n} =====");
+        let _ = writeln!(f, "--- system ---\n{system}");
+        let _ = writeln!(f, "--- user ---\n{user}");
+        match result {
+            Ok(r) => {
+                let _ = writeln!(f, "--- reply ---\n{}", raw.unwrap_or(""));
+                let _ = writeln!(f, "parsed: {} items, {} need", r.items.len(), r.need.len());
+            }
+            Err(e) => {
+                let _ = writeln!(f, "--- error ---\n{e}");
+            }
+        }
     }
 }

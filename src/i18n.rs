@@ -21,12 +21,14 @@ pub enum Script {
     Tamil,
     Telugu,
     Thai,
+    Hebrew,
 }
 
 impl Script {
     /// The script of `c`, among the ones the bundled fonts don't cover.
     fn of(c: char) -> Option<Script> {
         Some(match c {
+            '\u{0590}'..='\u{05FF}' | '\u{FB1D}'..='\u{FB4F}' => Script::Hebrew,
             '\u{0600}'..='\u{06FF}' | '\u{0750}'..='\u{077F}' | '\u{08A0}'..='\u{08FF}' | '\u{FB50}'..='\u{FDFF}' | '\u{FE70}'..='\u{FEFC}' => Script::Arabic,
             '\u{0900}'..='\u{097F}' | '\u{A8E0}'..='\u{A8FF}' => Script::Devanagari,
             '\u{0980}'..='\u{09FF}' => Script::Bengali,
@@ -80,8 +82,8 @@ macro_rules! lang {
     };
 }
 
-/// The 25 most spoken languages (plus English as the source).
-pub const LANGS: [Lang; 25] = [
+/// The 26 most spoken languages (plus English as the source).
+pub const LANGS: [Lang; 26] = [
     Lang { code: "en", native: "English", script: Script::Latin, json: "{}" },
     lang!("zh", "简体中文", Cjk),
     lang!("hi", "हिन्दी", Devanagari),
@@ -107,6 +109,7 @@ pub const LANGS: [Lang; 25] = [
     lang!("uk", "Українська", Cyrillic),
     lang!("th", "ไทย", Thai),
     lang!("nl", "Nederlands", Latin),
+    lang!("he", "עברית", Hebrew),
 ];
 
 struct Current {
@@ -260,6 +263,7 @@ pub fn system_font(code: &str) -> Option<(Vec<u8>, u32)> {
         (true, _, Script::Cjk) => &["/System/Library/Fonts/Hiragino Sans GB.ttc", "/System/Library/Fonts/Supplemental/Arial Unicode.ttf"],
         (true, _, Script::Hangul) => &["/System/Library/Fonts/Supplemental/Arial Unicode.ttf", "/System/Library/Fonts/AppleSDGothicNeo.ttc"],
         (true, _, Script::Arabic) => &["/System/Library/Fonts/GeezaPro.ttc", "/System/Library/Fonts/Supplemental/Arial Unicode.ttf"],
+        (true, _, Script::Hebrew) => &["/System/Library/Fonts/Supplemental/Arial Hebrew.ttf", "/System/Library/Fonts/Supplemental/Arial Unicode.ttf"],
         (true, _, Script::Devanagari) => &["/System/Library/Fonts/Kohinoor.ttc", "/System/Library/Fonts/Supplemental/Devanagari Sangam MN.ttc"],
         (true, _, Script::Bengali) => &["/System/Library/Fonts/KohinoorBangla.ttc", "/System/Library/Fonts/Supplemental/Bangla Sangam MN.ttc"],
         (true, _, Script::Telugu) => &["/System/Library/Fonts/KohinoorTelugu.ttc", "/System/Library/Fonts/Supplemental/Telugu Sangam MN.ttc"],
@@ -269,6 +273,7 @@ pub fn system_font(code: &str) -> Option<(Vec<u8>, u32)> {
         (_, true, Script::Cjk) => &["C:\\Windows\\Fonts\\msyh.ttc", "C:\\Windows\\Fonts\\simsun.ttc"],
         (_, true, Script::Hangul) => &["C:\\Windows\\Fonts\\malgun.ttf", "C:\\Windows\\Fonts\\gulim.ttc"],
         (_, true, Script::Arabic) => &["C:\\Windows\\Fonts\\segoeui.ttf", "C:\\Windows\\Fonts\\tahoma.ttf"],
+        (_, true, Script::Hebrew) => &["C:\\Windows\\Fonts\\segoeui.ttf", "C:\\Windows\\Fonts\\david.ttf", "C:\\Windows\\Fonts\\arial.ttf"],
         (_, true, Script::Devanagari | Script::Bengali | Script::Tamil | Script::Telugu) => &["C:\\Windows\\Fonts\\Nirmala.ttf", "C:\\Windows\\Fonts\\NirmalaUI.ttf", "C:\\Windows\\Fonts\\Nirmala.ttc"],
         (_, true, Script::Thai) => &["C:\\Windows\\Fonts\\leelawui.ttf", "C:\\Windows\\Fonts\\tahoma.ttf"],
         _ => &[],
@@ -363,10 +368,12 @@ mod tests {
         assert_eq!(Script::of('한'), Some(Script::Hangul));
         assert_eq!(Script::of('ก'), Some(Script::Thai));
         assert_eq!(Script::of('ع'), Some(Script::Arabic));
+        assert_eq!(Script::of('ש'), Some(Script::Hebrew));
         assert_eq!(Script::of('é'), None);
         assert_eq!(Script::of('Ж'), None);
         assert_eq!(scripts_of("照片（2024）"), Script::Cjk.bit());
         assert_eq!(scripts_of("사진 ภาพ"), Script::Hangul.bit() | Script::Thai.bit());
+        assert_eq!(scripts_of("שלום"), Script::Hebrew.bit());
         assert_eq!(scripts_of("Photos été"), 0);
     }
 }

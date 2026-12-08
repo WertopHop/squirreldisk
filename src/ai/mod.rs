@@ -10,7 +10,7 @@ pub mod review;
 pub mod scan;
 pub mod schema;
 
-use crate::scan::SharedTree;
+use crate::scan::{Progress, SharedTree};
 use crate::settings::Settings;
 use crate::ui::app::Screen;
 use review::Review;
@@ -122,18 +122,18 @@ impl AiState {
     }
 }
 
-pub fn start_node(tree: SharedTree, session: usize, node: u32, settings: &Settings, ctx: eframe::egui::Context) -> Arc<AiJob> {
+pub fn start_node(tree: SharedTree, progress: Arc<Progress>, session: usize, node: u32, settings: &Settings, ctx: eframe::egui::Context) -> Arc<AiJob> {
     let job = Arc::new(AiJob::new());
     let j = job.clone();
     let s = settings.clone();
-    std::thread::spawn(move || scan::run_node(j, tree, session, node, s, ctx));
+    std::thread::spawn(move || scan::run_node(j, tree, progress, session, node, s, ctx));
     job
 }
 
-pub fn start_disk(tree: SharedTree, session: usize, settings: &Settings, ctx: eframe::egui::Context) -> Arc<AiJob> {
+pub fn start_disk(tree: SharedTree, progress: Arc<Progress>, session: usize, settings: &Settings, ctx: eframe::egui::Context) -> Arc<AiJob> {
     let job = Arc::new(AiJob::new());
     let j = job.clone();
     let s = settings.clone();
-    std::thread::spawn(move || scan::run_disk(j, tree, session, s, ctx));
+    std::thread::spawn(move || scan::run_disk(j, tree, progress, session, s, ctx));
     job
 }
