@@ -45,7 +45,10 @@ pub struct Message {
 pub struct AiReply {
     #[serde(default)]
     pub items: Vec<AiItem>,
+    /// Kept for compatibility: the traversal now looks into every folder, so
+    /// `need` is only a hint and no longer drives the descent.
     #[serde(default)]
+    #[allow(dead_code)]
     pub need: Vec<AiNeed>,
     #[serde(default)]
     #[allow(dead_code)]
@@ -66,10 +69,10 @@ pub struct AiItem {
 }
 
 #[derive(Deserialize)]
+#[allow(dead_code)]
 pub struct AiNeed {
     pub id: String,
     #[serde(default)]
-    #[allow(dead_code)]
     pub why: Option<String>,
 }
 

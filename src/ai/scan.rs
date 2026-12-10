@@ -1,4 +1,4 @@
-//! The read-only traversal: effective listings, strict replies, DFS on demand.
+//! The read-only traversal: effective listings, strict replies, best-first descent.
 
 use super::client::Client;
 use super::context::{self, NodeInfo, RestInfo};
@@ -9,12 +9,33 @@ use super::{AiJob, Level};
 use crate::scan::{Progress, SharedTree};
 use crate::settings::Settings;
 use crate::tree::Kind;
+use std::collections::{BinaryHeap, HashMap, HashSet};
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
 const MAX_REQUESTS: usize = 60;
 const MAX_NODES: usize = 600;
 const MAX_DEPTH: usize = 12;
+
+/// A folder waiting to be checked, ordered by size so the biggest space is covered first.
+#[derive(PartialEq, Eq)]
+struct Pending {
+    size: u64,
+    node: u32,
+    depth: usize,
+}
+
+impl Ord for Pending {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        self.size.cmp(&other.size).then_with(|| other.node.cmp(&self.node))
+    }
+}
+
+impl PartialOrd for Pending {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
 
 pub fn run_node(job: Arc<AiJob>, tree: SharedTree, progress: Arc<Progress>, session: usize, node: u32, settings: Settings, ctx: eframe::egui::Context) {
     run(job, tree, progress, session, node, settings, ctx, true);
@@ -41,9 +62,9 @@ fn run(job: Arc<AiJob>, tree: SharedTree, progress: Arc<Progress>, session: usiz
         return;
     }
 
-    let (start_kind, root_path) = {
+    let (start_kind, root_path, start_size) = {
         let t = tree.read().unwrap();
-        (t.get(start).kind, t.root_path.clone())
+        (t.get(start).kind, t.root_path.clone(), t.get(start).size)
     };
     review.root = context::redact(&root_path);
 
@@ -53,21 +74,24 @@ fn run(job: Arc<AiJob>, tree: SharedTree, progress: Arc<Progress>, session: usiz
             let t = tree.read().unwrap();
             context::node_info(&t, start)
         };
-        let user = build_prompt(&info, &[], &RestInfo { count: 0, size: 0, top_ext: Vec::new() }, level);
+        let user = build_prompt(&info, &[], &RestInfo { count: 0, size: 0, top_ext: Vec::new() }, level, &[]);
         requests += 1;
         match client.ask(&system_prompt(), &user) {
-            Ok(reply) => {
-                let mut no_stack = Vec::new();
-                apply_reply(&mut review, std::slice::from_ref(&info), &reply, &mut learned, &mut no_stack, 0, true);
-            }
+            Ok(reply) => apply_reply(&mut review, std::slice::from_ref(&info), &reply, &mut learned),
             Err(e) => error = Some(e),
         }
         finish(job, review, learned, visited, requests, error, &ctx);
         return;
     }
 
-    let mut stack: Vec<(u32, usize)> = vec![(start, 0)];
-    while let Some((node, depth)) = stack.pop() {
+    // Best-first by size: the largest folders are always looked into, so a check
+    // cannot end after one request just because the model returned no `need`.
+    let mut pending: BinaryHeap<Pending> = BinaryHeap::new();
+    let mut seen: HashSet<u32> = HashSet::new();
+    pending.push(Pending { size: start_size, node: start, depth: 0 });
+    seen.insert(start);
+
+    while let Some(Pending { node, depth, .. }) = pending.pop() {
         if job.cancel.load(Ordering::Relaxed) {
             error = Some("cancelled".into());
             break;
@@ -85,38 +109,33 @@ fn run(job: Arc<AiJob>, tree: SharedTree, progress: Arc<Progress>, session: usiz
             (info, children, rest)
         };
 
-        // Known junk is marked locally; the model only sees the ambiguous rest.
+        // Every folder is queued for a closer look; the model only decides what
+        // to delete, it does not decide whether the check continues.
         let mut ask: Vec<NodeInfo> = Vec::new();
         for c in &children {
-            if let Some(group) = junk::classify(&c.name, &c.path) {
-                if c.kind_enum == Kind::Dir {
-                    // Clean the contents, not the folder itself.
-                    if depth < MAX_DEPTH {
-                        stack.push((c.node, depth + 1));
-                    }
-                } else {
-                    push_item(&mut review, c, group, crate::i18n::tr(junk::reason(&c.name, &c.path)));
+            if c.kind_enum == Kind::Dir {
+                if depth < MAX_DEPTH && seen.insert(c.node) {
+                    pending.push(Pending { size: c.size, node: c.node, depth: depth + 1 });
                 }
+                if junk::classify(&c.name, &c.path).is_some() || junk::matches_learned(&c.name, &learned) {
+                    // Known junk folder: its contents are cleaned, not the folder itself.
+                    continue;
+                }
+                ask.push(c.clone());
+            } else if let Some(group) = junk::classify(&c.name, &c.path) {
+                push_item(&mut review, c, group, crate::i18n::tr(junk::reason(&c.name, &c.path)));
             } else if junk::matches_learned(&c.name, &learned) {
-                if c.kind_enum == Kind::Dir {
-                    if depth < MAX_DEPTH {
-                        stack.push((c.node, depth + 1));
-                    }
-                } else {
-                    push_item(&mut review, c, "learned", crate::i18n::tr("Matches a pattern found earlier"));
-                }
+                push_item(&mut review, c, "learned", crate::i18n::tr("Matches a pattern found earlier"));
             } else {
                 ask.push(c.clone());
             }
         }
 
         if !ask.is_empty() {
-            let user = build_prompt(&info, &ask, &rest, level);
+            let user = build_prompt(&info, &ask, &rest, level, &known_reasons(&review));
             requests += 1;
             match client.ask(&system_prompt(), &user) {
-                Ok(reply) => {
-                    apply_reply(&mut review, &ask, &reply, &mut learned, &mut stack, depth, false);
-                }
+                Ok(reply) => apply_reply(&mut review, &ask, &reply, &mut learned),
                 Err(e) => {
                     error = Some(e);
                     break;
@@ -161,32 +180,31 @@ fn push_item(review: &mut Review, c: &NodeInfo, group: &str, reason: &str) {
     });
 }
 
-fn apply_reply(review: &mut Review, ask: &[NodeInfo], reply: &AiReply, learned: &mut Vec<String>, stack: &mut Vec<(u32, usize)>, depth: usize, single: bool) {
-    let by_id: std::collections::HashMap<&str, &NodeInfo> = ask.iter().map(|c| (c.id.as_str(), c)).collect();
+/// Existing group labels, so the model reuses them instead of inventing near-duplicates.
+fn known_reasons(review: &Review) -> Vec<String> {
+    let mut seen = std::collections::BTreeSet::new();
+    for it in &review.items {
+        if !it.reason.trim().is_empty() {
+            seen.insert(it.reason.clone());
+        }
+    }
+    seen.into_iter().take(24).collect()
+}
+
+fn apply_reply(review: &mut Review, ask: &[NodeInfo], reply: &AiReply, learned: &mut Vec<String>) {
+    let by_id: HashMap<&str, &NodeInfo> = ask.iter().map(|c| (c.id.as_str(), c)).collect();
     for item in &reply.items {
         let Some(c) = by_id.get(item.id.as_str()) else { continue };
         if item.action.eq_ignore_ascii_case("delete") && item.confidence >= 0.5 {
             let group = item.group.clone().unwrap_or_else(|| "other".into());
             if c.kind_enum == Kind::Dir && matches!(group.as_str(), "cache" | "logs" | "temp" | "build" | "trash") {
-                // Cache folders are cleaned, not removed.
-                if depth < MAX_DEPTH {
-                    stack.push((c.node, depth + 1));
-                }
-            } else {
-                push_item(review, c, &group, &item.reason);
-                let pattern = junk::pattern_of(&c.name);
-                if !learned.contains(&pattern) {
-                    learned.push(pattern);
-                }
+                // Cache folders are cleaned, not removed: their contents are already queued.
+                continue;
             }
-        }
-    }
-    if !single {
-        for need in &reply.need {
-            if let Some(c) = by_id.get(need.id.as_str()) {
-                if c.kind_enum == Kind::Dir && depth < MAX_DEPTH {
-                    stack.push((c.node, depth + 1));
-                }
+            push_item(review, c, &group, &item.reason);
+            let pattern = junk::pattern_of(&c.name);
+            if !learned.contains(&pattern) {
+                learned.push(pattern);
             }
         }
     }
@@ -219,13 +237,14 @@ fn finish(job: Arc<AiJob>, mut review: Review, learned: Vec<String>, visited: us
     ctx.request_repaint();
 }
 
-fn build_prompt(info: &NodeInfo, children: &[NodeInfo], rest: &RestInfo, level: Level) -> String {
+fn build_prompt(info: &NodeInfo, children: &[NodeInfo], rest: &RestInfo, level: Level, known: &[String]) -> String {
     serde_json::json!({
         "mode": if children.is_empty() { "node" } else { "disk" },
         "level": level.as_str(),
         "node": info,
         "children": children,
         "rest": rest,
+        "known": known,
     })
     .to_string()
 }
@@ -243,6 +262,7 @@ Rules: use only ids from the provided children; never invent ids; \
 mark delete only when the data is clearly regenerable or junk; \
 never mark system folders, user documents, photos, videos, source code or personal data; \
 if a child needs a closer look, put it in need instead of guessing; \
+when a child belongs to a group already listed in `known`, copy that exact label into reason instead of inventing a new wording; \
 keep reason under 120 characters; write reason and summary in {lang}."
     )
 }
