@@ -12,6 +12,9 @@ pub struct ReviewItem {
     pub size: u64,
     pub reason: String,
     pub group: String,
+    /// Marked by the local junk heuristics, not by the model. Local labels are
+    /// not fed back as `known`, so the model does not copy them onto its items.
+    pub local: bool,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -261,6 +264,7 @@ mod tests {
             size: 10,
             reason: reason.into(),
             group: "cache".into(),
+            local: false,
         }
     }
 

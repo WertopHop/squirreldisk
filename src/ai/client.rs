@@ -35,6 +35,10 @@ impl Client {
 
     pub fn ask(&self, system: &str, user: &str) -> Result<AiReply, String> {
         let n = self.seq.fetch_add(1, Ordering::Relaxed) + 1;
+        // Log before sending, so a hung or killed request still leaves a trace.
+        if self.log {
+            self.log_request(n, system, user);
+        }
         let body = ChatRequest {
             model: &self.model,
             messages: vec![ChatMessage { role: "system", content: system }, ChatMessage { role: "user", content: user }],
@@ -55,7 +59,7 @@ impl Client {
             Err(e) => (Err(e), None),
         };
         if self.log {
-            self.write_log(n, system, user, raw.as_deref(), &result);
+            self.log_reply(n, raw.as_deref(), &result);
         }
         result
     }
@@ -81,7 +85,7 @@ impl Client {
             .ok_or_else(|| "the model returned an empty reply".to_string())
     }
 
-    fn write_log(&self, n: usize, system: &str, user: &str, raw: Option<&str>, result: &Result<AiReply, String>) {
+    fn log_request(&self, n: usize, system: &str, user: &str) {
         let Some(dir) = crate::settings::config_dir() else { return };
         let _ = std::fs::create_dir_all(&dir);
         let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(dir.join("ai.log")) else { return };
@@ -89,13 +93,19 @@ impl Client {
         let _ = writeln!(f, "\n===== request #{n} =====");
         let _ = writeln!(f, "--- system ---\n{system}");
         let _ = writeln!(f, "--- user ---\n{user}");
+    }
+
+    fn log_reply(&self, n: usize, raw: Option<&str>, result: &Result<AiReply, String>) {
+        let Some(dir) = crate::settings::config_dir() else { return };
+        let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(dir.join("ai.log")) else { return };
+        use std::io::Write;
         match result {
             Ok(r) => {
-                let _ = writeln!(f, "--- reply ---\n{}", raw.unwrap_or(""));
+                let _ = writeln!(f, "--- reply #{n} ---\n{}", raw.unwrap_or(""));
                 let _ = writeln!(f, "parsed: {} items, {} need", r.items.len(), r.need.len());
             }
             Err(e) => {
-                let _ = writeln!(f, "--- error ---\n{e}");
+                let _ = writeln!(f, "--- error #{n} ---\n{e}");
             }
         }
     }

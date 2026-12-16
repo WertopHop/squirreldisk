@@ -54,6 +54,8 @@ fn run(job: Arc<AiJob>, tree: SharedTree, progress: Arc<Progress>, session: usiz
     let mut requests = 0usize;
     let mut visited = 0usize;
     let mut error: Option<String> = None;
+    // `SQD_AI_MAX` caps the run for smoke tests; the normal budget is MAX_REQUESTS.
+    let max_requests = std::env::var("SQD_AI_MAX").ok().and_then(|v| v.parse::<usize>().ok()).filter(|n| *n > 0).unwrap_or(MAX_REQUESTS);
 
     // A check started while the scan is still running would walk a partial tree
     // and finish with nothing. Wait for the scan, so the first press always works.
@@ -96,7 +98,7 @@ fn run(job: Arc<AiJob>, tree: SharedTree, progress: Arc<Progress>, session: usiz
             error = Some("cancelled".into());
             break;
         }
-        if requests >= MAX_REQUESTS || visited >= MAX_NODES {
+        if requests >= max_requests || visited >= MAX_NODES {
             break;
         }
         let (info, children, rest) = {
@@ -123,9 +125,9 @@ fn run(job: Arc<AiJob>, tree: SharedTree, progress: Arc<Progress>, session: usiz
                 }
                 ask.push(c.clone());
             } else if let Some(group) = junk::classify(&c.name, &c.path) {
-                push_item(&mut review, c, group, crate::i18n::tr(junk::reason(&c.name, &c.path)));
+                push_item(&mut review, c, group, crate::i18n::tr(junk::reason(&c.name, &c.path)), true);
             } else if junk::matches_learned(&c.name, &learned) {
-                push_item(&mut review, c, "learned", crate::i18n::tr("Matches a pattern found earlier"));
+                push_item(&mut review, c, "learned", crate::i18n::tr("Matches a pattern found earlier"), true);
             } else {
                 ask.push(c.clone());
             }
@@ -169,7 +171,7 @@ fn wait_for_scan(job: &AiJob, progress: &Progress, ctx: &eframe::egui::Context) 
     true
 }
 
-fn push_item(review: &mut Review, c: &NodeInfo, group: &str, reason: &str) {
+fn push_item(review: &mut Review, c: &NodeInfo, group: &str, reason: &str, local: bool) {
     review.add(ReviewItem {
         path: c.path.clone(),
         full_path: c.full_path.clone(),
@@ -177,6 +179,7 @@ fn push_item(review: &mut Review, c: &NodeInfo, group: &str, reason: &str) {
         size: c.size,
         reason: reason.to_string(),
         group: group.to_string(),
+        local,
     });
 }
 
@@ -184,7 +187,7 @@ fn push_item(review: &mut Review, c: &NodeInfo, group: &str, reason: &str) {
 fn known_reasons(review: &Review) -> Vec<String> {
     let mut seen = std::collections::BTreeSet::new();
     for it in &review.items {
-        if !it.reason.trim().is_empty() {
+        if !it.local && !it.reason.trim().is_empty() {
             seen.insert(it.reason.clone());
         }
     }
@@ -201,7 +204,7 @@ fn apply_reply(review: &mut Review, ask: &[NodeInfo], reply: &AiReply, learned: 
                 // Cache folders are cleaned, not removed: their contents are already queued.
                 continue;
             }
-            push_item(review, c, &group, &item.reason);
+            push_item(review, c, &group, &item.reason, false);
             let pattern = junk::pattern_of(&c.name);
             if !learned.contains(&pattern) {
                 learned.push(pattern);
@@ -265,4 +268,45 @@ if a child needs a closer look, put it in need instead of guessing; \
 when a child belongs to a group already listed in `known`, copy that exact label into reason instead of inventing a new wording; \
 keep reason under 120 characters; write reason and summary in {lang}."
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::scan::local;
+
+    /// Live smoke test: scans a folder and sends a few real requests.
+    ///
+    /// ```text
+    /// SQD_AI_LOG=1 SQD_AI_MAX=10 SQD_AI_ROOT="C:\Users\me\AppData\Local" \
+    ///   cargo test live_requests_are_logged -- --ignored --nocapture
+    /// ```
+    #[test]
+    #[ignore]
+    fn live_requests_are_logged() {
+        let settings = Settings::load();
+        if settings.ai_key.trim().is_empty() {
+            eprintln!("no AI key configured; skipping");
+            return;
+        }
+        let root = std::env::var("SQD_AI_ROOT").unwrap_or_else(|_| {
+            let home = crate::settings::home_dir().unwrap_or_default();
+            home.join("AppData/Local").to_string_lossy().into_owned()
+        });
+        eprintln!("scanning {root}");
+        let progress = Arc::new(Progress::default());
+        let tree = Arc::new(std::sync::RwLock::new(local::scan_blocking(
+            std::path::Path::new(&root),
+            crate::scan::ScanLimits::default(),
+            progress.clone(),
+        )));
+        progress.done.store(true, Ordering::Relaxed);
+        let ctx = eframe::egui::Context::default();
+        let job = crate::ai::start_disk(tree, progress, 0, &settings, ctx);
+        while !job.state.lock().unwrap().done {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        let st = job.state.lock().unwrap();
+        eprintln!("visited={} requests={} found={} error={:?}", st.visited, st.requests, st.found, st.error);
+    }
 }
