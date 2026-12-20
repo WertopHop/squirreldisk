@@ -1,6 +1,6 @@
 //! Blocking OpenRouter / OpenAI-compatible chat client.
 
-use super::schema::{AiReply, ChatMessage, ChatRequest, ChatResponse, ResponseFormat};
+use super::schema::{AiReply, ChatMessage, ChatRequest, ChatResponse, Reasoning, ResponseFormat};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
@@ -43,14 +43,15 @@ impl Client {
             model: &self.model,
             messages: vec![ChatMessage { role: "system", content: system }, ChatMessage { role: "user", content: user }],
             temperature: 0.0,
-            max_tokens: 1500,
+            max_tokens: 10000,
             response_format: Some(ResponseFormat { kind: "json_object" }),
+            reasoning: Some(Reasoning { effort: "low" }),
         };
         let (result, raw) = match self.post(&body) {
             Ok(text) => (super::schema::parse_reply(&text), Some(text)),
-            // Some providers reject `response_format`; retry once without it.
+            // Some providers reject `response_format` or `reasoning`; retry once without them.
             Err(e) if e.contains("response_format") || e.contains("400") => {
-                let body = ChatRequest { response_format: None, ..body };
+                let body = ChatRequest { response_format: None, reasoning: None, ..body };
                 match self.post(&body) {
                     Ok(text) => (super::schema::parse_reply(&text), Some(text)),
                     Err(e) => (Err(e), None),
@@ -77,12 +78,18 @@ impl Client {
             .map_err(|e| e.to_string())?;
         let text = resp.body_mut().read_to_string().map_err(|e| e.to_string())?;
         let parsed: ChatResponse = serde_json::from_str(&text).map_err(|e| format!("bad response: {e}"))?;
-        parsed
-            .choices
-            .into_iter()
-            .next()
-            .and_then(|c| c.message.content)
-            .ok_or_else(|| "the model returned an empty reply".to_string())
+        let choice = parsed.choices.into_iter().next().ok_or_else(|| "the model returned no choices".to_string())?;
+        match choice.message.content {
+            Some(c) if !c.trim().is_empty() => Ok(c),
+            _ => {
+                let why = if choice.message.reasoning.is_some() {
+                    "the model used all tokens for reasoning; raise max_tokens"
+                } else {
+                    "the model returned an empty reply"
+                };
+                Err(format!("{why} (finish_reason: {})", choice.finish_reason.unwrap_or_default()))
+            }
+        }
     }
 
     fn log_request(&self, n: usize, system: &str, user: &str) {

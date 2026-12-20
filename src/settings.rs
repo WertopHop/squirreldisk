@@ -98,7 +98,7 @@ impl Default for Settings {
             folder_menu: false,
             cli_offered: false,
             ai_base_url: "https://openrouter.ai/api/v1".into(),
-            ai_model: "openai/gpt-6-luna".into(),
+            ai_model: "deepseek/deepseek-v4.1-flash-1214".into(),
             ai_key: String::new(),
             ai_level: "medium".into(),
             ai_learned: Vec::new(),

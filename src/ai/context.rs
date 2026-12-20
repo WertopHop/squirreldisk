@@ -117,3 +117,55 @@ pub fn effective_children(tree: &Tree, id: u32, level: Level) -> (Vec<NodeInfo>,
     top_ext.truncate(6);
     (out, RestInfo { count: rest.len(), size: rest_size, top_ext })
 }
+
+/// Compact wire format for the model: no full path (the parent's name gives
+/// context), sizes in megabytes, and a two-level tree with per-level overflow.
+#[derive(Serialize, Clone)]
+pub struct PromptNode {
+    pub id: String,
+    pub name: String,
+    pub kind: &'static str,
+    pub mb: f64,
+    pub files: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ext: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub age: Option<u64>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub children: Vec<PromptNode>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rest: Option<PromptRest>,
+}
+
+#[derive(Serialize, Clone)]
+pub struct PromptRest {
+    pub count: usize,
+    pub mb: f64,
+    pub top_ext: Vec<(String, f64)>,
+}
+
+pub fn mb(bytes: u64) -> f64 {
+    ((bytes as f64 / 1_048_576.0) * 10.0).round() / 10.0
+}
+
+pub fn prompt_node(info: &NodeInfo) -> PromptNode {
+    PromptNode {
+        id: info.id.clone(),
+        name: info.name.clone(),
+        kind: info.kind,
+        mb: mb(info.size),
+        files: info.files,
+        ext: info.ext.clone(),
+        age: info.age_days,
+        children: Vec::new(),
+        rest: None,
+    }
+}
+
+pub fn prompt_rest(rest: &RestInfo) -> PromptRest {
+    PromptRest {
+        count: rest.count,
+        mb: mb(rest.size),
+        top_ext: rest.top_ext.iter().map(|(e, s)| (e.clone(), mb(*s))).collect(),
+    }
+}

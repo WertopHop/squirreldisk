@@ -16,12 +16,21 @@ pub struct ChatRequest<'a> {
     pub max_tokens: u32,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub response_format: Option<ResponseFormat>,
+    /// Reasoning models (e.g. DeepSeek) otherwise spend the whole budget on
+    /// chain-of-thought and return no content.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reasoning: Option<Reasoning>,
 }
 
 #[derive(Serialize)]
 pub struct ResponseFormat {
     #[serde(rename = "type")]
     pub kind: &'static str,
+}
+
+#[derive(Serialize)]
+pub struct Reasoning {
+    pub effort: &'static str,
 }
 
 #[derive(Deserialize)]
@@ -33,12 +42,17 @@ pub struct ChatResponse {
 #[derive(Deserialize)]
 pub struct Choice {
     pub message: Message,
+    #[serde(default)]
+    pub finish_reason: Option<String>,
 }
 
 #[derive(Deserialize)]
 pub struct Message {
     #[serde(default)]
     pub content: Option<String>,
+    /// Reasoning models (e.g. DeepSeek) put their chain of thought here.
+    #[serde(default)]
+    pub reasoning: Option<String>,
 }
 
 #[derive(Deserialize, Default)]
